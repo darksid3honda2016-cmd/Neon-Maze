@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>NEON MAZE — Beta 0.1</title>
+<style>
+:root{--bg:#050816;--cyan:#35e7ff;--pink:#ff4fd8;--gold:#ffe66d;--panel:#101a35}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0%,#14244d 0,#050816 58%);color:#eaf7ff;font-family:system-ui,Arial;min-height:100vh;display:flex;justify-content:center}
+main{width:min(100%,760px);padding:14px 14px 28px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(25px,6vw,38px);letter-spacing:.14em;color:var(--cyan);text-shadow:0 0 18px #1bbde8}
+.sub{color:#9eb4d8;font-size:12px;letter-spacing:.16em}.stats{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.stat{background:#0c1730;border:1px solid #25466f;border-radius:10px;padding:8px 12px;min-width:82px}.stat small{display:block;color:#8ba6cc;font-size:10px;letter-spacing:.12em}.stat b{font-size:18px}
+.frame{position:relative;background:#020611;border:1px solid #2b5b88;border-radius:16px;padding:8px;box-shadow:0 0 30px #087db044,inset 0 0 25px #0b1d3b}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;border-radius:9px;touch-action:none}
+.overlay{position:absolute;inset:8px;background:#030817df;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;border-radius:9px}
+.dialog{max-width:390px}.dialog h2{color:var(--gold);letter-spacing:.12em}.dialog p{color:#c3d4f2;line-height:1.5}
+button{border:1px solid #4beaff;background:linear-gradient(135deg,#123d65,#111b40);color:white;border-radius:10px;padding:11px 18px;font-weight:800;letter-spacing:.08em;cursor:pointer;box-shadow:0 0 15px #1adfff33}
+button:active{transform:scale(.97)}.controls{display:grid;grid-template-columns:repeat(3,58px);gap:7px;justify-content:center;margin:14px auto 4px}
+.controls button{height:48px;padding:0;font-size:20px}.controls .blank{visibility:hidden}
+.help{text-align:center;color:#8ea6ce;font-size:12px;margin-top:10px}.actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+@media(min-width:650px){.controls{display:none}}
+</style>
+</head>
+<body><main>
+<div class="top"><div><div class="sub">ARCADE REIMAGINED / BETA 0.1</div><h1>NEON MAZE</h1></div><button id="soundBtn">SOUND: ON</button></div>
+<div class="stats">
+ <div class="stat"><small>SCORE</small><b id="score">000000</b></div><div class="stat"><small>BEST</small><b id="best">000000</b></div><div class="stat"><small>STAGE</small><b id="stage">01</b></div><div class="stat"><small>LIVES</small><b id="lives">3</b></div>
+</div>
+<div class="frame"><canvas id="game" width="504" height="576" aria-label="Neon Maze game"></canvas>
+<div class="overlay" id="overlay"><div class="dialog"><div class="sub">INSERT COURAGE</div><h2 id="overlayTitle">READY?</h2><p id="overlayText">Clear the maze, collect every energy orb, and outmaneuver the hunters. Power cores let you turn the chase around.</p><button id="startBtn">START GAME</button></div></div></div>
+<div class="controls">
+ <span class="blank"></span><button data-dir="up">▲</button><span class="blank"></span>
+ <button data-dir="left">◀</button><button data-dir="down">▼</button><button data-dir="right">▶</button>
+</div>
+<div class="actions"><button id="pauseBtn">PAUSE</button><button id="restartBtn">RESTART</button></div>
+<div class="help">Move: Arrow keys / WASD · Mobile: D-pad · Swipe on the maze · P = pause</div>
+</main>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const TILE=24, COLS=21, ROWS=24, W=COLS*TILE,H=ROWS*TILE;
+const raw=[
+"#####################",
+"#.........#.........#",
+"#.###.###.#.###.###.#",
+"#o###.###.#.###.###o#",
+"#...................#",
+"#.###.#.#####.#.###.#",
+"#.....#...#...#.....#",
+"#####.### # ###.#####",
+"    #.#       #.#    ",
+"#####.# ## ## #.#####",
+"     .  #   #  .     ",
+"#####.# ##### #.#####",
+"    #.#       #.#    ",
+"#####.# ##### #.#####",
+"#.........#.........#",
+"#.###.###.#.###.###.#",
+"#o..#..... ....#..o#",
+"###.#.#.#####.#.#.###",
+"#.....#...#...#.....#",
+"#.#######.#.#######.#",
+"#...................#",
+"#.###.###.#.###.###.#",
+"#......... .........#",
+"#####################"
+];
+// Normalize blanks to corridors, preserve fixed dimensions
+const map=raw.map(r=>r.padEnd(COLS,' ').slice(0,COLS).split('').map(c=>c==='#'?1:c==='o'?3:c==='.'?2:0));
+const start={x:10,y:16};let player,ghosts,pellets,score=0,lives=3,stage=1,running=false,paused=false,over=false,fright=0,moveTimer=0,last=0,dir={x:0,y:0},next={x:0,y:0},sound=true,audio;
+const $=id=>document.getElementById(id);
+let best=+(localStorage.getItem('neonMazeBest')||0);
+function ui(){$('score').textContent=String(score).padStart(6,'0');$('best').textContent=String(best).padStart(6,'0');$('stage').textContent=String(stage).padStart(2,'0');$('lives').textContent=lives}
+function resetActors(){player={x:start.x,y:start.y,px:start.x,py:start.y,dir:{x:0,y:0},next:{x:0,y:0}};ghosts=[{x:9,y:10,home:[9,10],color:'#ff477e',dir:{x:1,y:0}},{x:10,y:10,home:[10,10],color:'#4de5ff',dir:{x:-1,y:0}},{x:11,y:10,home:[11,10],color:'#ffb84d',dir:{x:0,y:-1}},{x:10,y:11,home:[10,11],color:'#b78cff',dir:{x:0,y:1}}].map(g=>({...g,px:g.x,py:g.y}));}
+function resetPellets(){pellets=map.map(row=>row.map(c=>c===2||c===3?c:0))}
+function wall(x,y){if(y<0||y>=ROWS)return true;if(x<0||x>=COLS)return false;return map[y][x]===1}
+function can(x,y,d){return !wall(x+d.x,y+d.y)}
+function startGame(){if(over){score=0;lives=3;stage=1;over=false;resetPellets()}resetActors();running=true;paused=false;$('overlay').style.display='none';ui();last=performance.now();requestAnimationFrame(loop)}
+function endOverlay(title,msg,button='PLAY AGAIN'){running=false;over=true;$('overlayTitle').textContent=title;$('overlayText').textContent=msg;$('startBtn').textContent=button;$('overlay').style.display='flex'}
+function loseLife(){lives--;ui();if(lives<=0){endOverlay('GAME OVER','Final score: '+score+' — the maze remembers. Ready for another run?');return}resetActors();fright=0}
+function nextStage(){stage++;resetPellets();resetActors();fright=0;ui();flash=1}
+let flash=0;
+function eat(x,y){let p=pellets[y]?.[x];if(p){pellets[y][x]=0;score+=p===3?50:10;if(p===3){fright=7;beep(440,.12)}else beep(680,.025);if(score>best){best=score;localStorage.setItem('neonMazeBest',best)}ui();let remain=pellets.flat().filter(v=>v).length;if(!remain)nextStage()}}
+function beep(freq,dur){if(!sound)return;try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();let o=audio.createOscillator(),g=audio.createGain();o.frequency.value=freq;o.type='sine';g.gain.setValueAtTime(.045,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+dur);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+dur)}catch(e){}}
+function moveActor(a,d,speed){if(can(a.x,a.y,d)){a.dir={...d};a.x+=d.x*speed;a.y+=d.y*speed}}
+function snap(a){a.x=Math.round(a.x);a.y=Math.round(a.y)}
+function update(dt){
+ const speed=dt*(stage>3?5.1:4.5);player.next=next;
+ if(Math.abs(player.x-Math.round(player.x))<.16&&Math.abs(player.y-Math.round(player.y))<.16){snap(player);if(can(player.x,player.y,next))player.dir={...next};if(!can(player.x,player.y,player.dir))player.dir={x:0,y:0}}
+ player.x+=player.dir.x*speed;player.y+=player.dir.y*speed;
+ // wrap side tunnels
+ if(player.x<-.45)player.x=COLS-.55;if(player.x>COLS-.55)player.x=-.45;
+ let cx=Math.round(player.x),cy=Math.round(player.y);if(cx>=0&&cx<COLS&&cy>=0&&cy<ROWS)eat(cx,cy);
+ if(fright>0)fright=Math.max(0,fright-dt);
+ ghosts.forEach((g,i)=>{
+  if(Math.abs(g.x-Math.round(g.x))<.12&&Math.abs(g.y-Math.round(g.y))<.12){
+   snap(g);let choices=[{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}].filter(d=>can(g.x,g.y,d)&&!(d.x===-g.dir.x&&d.y===-g.dir.y));
+   if(!choices.length)choices=[{x:-g.dir.x,y:-g.dir.y}];
+   let chosen;
+   if(fright>0)chosen=choices[Math.floor(Math.random()*choices.length)];
+   else {let target=i===0?player:{x:player.x+(i-1)*1.7,y:player.y};choices.sort((a,b)=>dist(g.x+a.x,g.y+a.y,target)-dist(g.x+b.x,g.y+b.y,target));chosen=Math.random()<.78?choices[0]:choices[Math.floor(Math.random()*choices.length)]}
+   g.dir=chosen;
+  }
+  let gs=dt*(fright>0?2.25:stage>4?3.7:3.25);g.x+=g.dir.x*gs;g.y+=g.dir.y*gs;
+  if(g.x<-.45)g.x=COLS-.55;if(g.x>COLS-.55)g.x=-.45;
+  if(dist(g.x,g.y,player.x,player.y)<.58){if(fright>0){score+=200;g.x=g.home[0];g.y=g.home[1];ui();beep(220,.1)}else loseLife()}
+ });
+}
+function dist(x,y,p){return Math.hypot(x-p.x,y-p.y)}
+function draw(){
+ ctx.fillStyle='#020611';ctx.fillRect(0,0,W,H);
+ // maze walls
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)if(map[y][x]===1){
+  ctx.fillStyle='#071d42';ctx.fillRect(x*TILE,y*TILE,TILE,TILE);
+  ctx.strokeStyle='#24baff';ctx.lineWidth=1.5;ctx.strokeRect(x*TILE+2,y*TILE+2,TILE-4,TILE-4);
+  ctx.fillStyle='#0b2e5d';ctx.fillRect(x*TILE+5,y*TILE+5,TILE-10,TILE-10);
+ }
+ // pellets
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)if(pellets[y][x]){
+  let big=pellets[y][x]===3;ctx.beginPath();ctx.fillStyle=big?'#fff08a':'#b6f8ff';ctx.shadowColor=big?'#ffe66d':'#3beaff';ctx.shadowBlur=big?15:6;ctx.arc(x*TILE+12,y*TILE+12,big?6:2.3,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+ }
+ // player
+ let px=player.x*TILE+12,py=player.y*TILE+12,angle=Math.atan2(player.dir.y,player.dir.x);if(player.dir.x===0&&player.dir.y===0)angle=0;
+ let mouth=.22+.22*Math.abs(Math.sin(performance.now()/85));
+ ctx.save();ctx.translate(px,py);ctx.rotate(angle);ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,10,mouth,Math.PI*2-mouth);ctx.closePath();ctx.fillStyle='#ffe66d';ctx.shadowColor='#ffbd36';ctx.shadowBlur=14;ctx.fill();ctx.restore();ctx.shadowBlur=0;
+ ghosts.forEach((g,i)=>{let x=g.x*TILE+12,y=g.y*TILE+12;ctx.save();ctx.translate(x,y);ctx.fillStyle=fright>0?'#3159d8':g.color;ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=10;ctx.beginPath();ctx.arc(0,-1,9,Math.PI,0);ctx.lineTo(9,8);ctx.lineTo(4,5);ctx.lineTo(0,8);ctx.lineTo(-4,5);ctx.lineTo(-9,8);ctx.closePath();ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='white';ctx.beginPath();ctx.ellipse(-3,-2,2.5,3.4,0,0,Math.PI*2);ctx.ellipse(4,-2,2.5,3.4,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#07152c';ctx.beginPath();ctx.arc(-2,-1,1.2,0,7);ctx.arc(5,-1,1.2,0,7);ctx.fill();ctx.restore()});
+ if(flash>0){ctx.fillStyle=`rgba(53,231,255,${flash*.12})`;ctx.fillRect(0,0,W,H);flash=Math.max(0,flash-.025)}
+}
+function loop(t){if(!running)return;let dt=Math.min((t-last)/1000,.04);last=t;if(!paused)update(dt);draw();requestAnimationFrame(loop)}
+function setDir(d){next=d;if(!running&&!over)startGame()}
+const dirs={up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}};
+document.addEventListener('keydown',e=>{let k=e.key.toLowerCase();if(['arrowup','w'].includes(k))setDir(dirs.up);else if(['arrowdown','s'].includes(k))setDir(dirs.down);else if(['arrowleft','a'].includes(k))setDir(dirs.left);else if(['arrowright','d'].includes(k))setDir(dirs.right);else if(k==='p'||k===' '){e.preventDefault();togglePause()}});
+document.querySelectorAll('[data-dir]').forEach(b=>{b.addEventListener('pointerdown',e=>{e.preventDefault();setDir(dirs[b.dataset.dir])})});
+let touch=null;canvas.addEventListener('pointerdown',e=>{touch=[e.clientX,e.clientY]});canvas.addEventListener('pointerup',e=>{if(!touch)return;let dx=e.clientX-touch[0],dy=e.clientY-touch[1];if(Math.hypot(dx,dy)>12)setDir(Math.abs(dx)>Math.abs(dy)?(dx>0?dirs.right:dirs.left):(dy>0?dirs.down:dirs.up));touch=null});
+function togglePause(){if(!running)return;paused=!paused;$('pauseBtn').textContent=paused?'RESUME':'PAUSE';if(paused){$('overlayTitle').textContent='PAUSED';$('overlayText').textContent='Take a breath. The maze is waiting.';$('startBtn').textContent='RESUME';$('overlay').style.display='flex'}else{$('overlay').style.display='none';last=performance.now();requestAnimationFrame(loop)}}
+$('startBtn').onclick=()=>{if(running&&paused){togglePause();return}startGame()};
+$('pauseBtn').onclick=togglePause;
+$('restartBtn').onclick=()=>{score=0;lives=3;stage=1;over=false;resetPellets();resetActors();ui();running=true;paused=false;$('overlay').style.display='none';last=performance.now();requestAnimationFrame(loop)};
+$('soundBtn').onclick=()=>{sound=!sound;$('soundBtn').textContent='SOUND: '+(sound?'ON':'OFF')};
+resetPellets();resetActors();ui();draw();
+})();
+</script></body></html>
